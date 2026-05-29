@@ -336,7 +336,10 @@ function renderWorkoutTab() {
       </div>
       <div class="page-content" style="padding-bottom:calc(var(--nav-h) + 56px)">
         ${exBlocks}
-        <button id="add-exercise" class="btn btn-ghost">${iconPlus()} Übung hinzufügen</button>
+        <div style="display:flex;gap:0;">
+          <button id="add-exercise" class="btn btn-ghost" style="flex:1">${iconPlus()} Bestehende</button>
+          <button id="create-and-add" class="btn btn-primary" style="flex:1">${iconPlus()} Neue Übung</button>
+        </div>
       </div>
       <div style="position:fixed;bottom:var(--nav-h);left:50%;transform:translateX(-50%);width:100%;max-width:480px;display:flex;z-index:99;background:#000;border-top:1px solid #222;border-bottom:1px solid #222;">
         <button id="save-workout" class="btn btn-ghost" style="flex:1">${iconDownload()} Speichern</button>
@@ -584,6 +587,14 @@ function renderModal() {
     inner = `<div class="modal-title">Vorlage wählen</div>${items||"<p style='color:#555;font-size:14px'>Noch keine Vorlagen.</p>"}`;
   }
 
+  if (m === "create-and-add") {
+    inner = `
+      <div class="modal-title">Neue Übung erstellen</div>
+      <div class="form-group"><div class="form-label">Name</div><input id="caa-name" value="${d.name||""}" placeholder="z.B. Bankdrücken"></div>
+      <div class="form-group"><div class="form-label">Kategorie</div><input id="caa-cat" value="${d.cat||""}" placeholder="z.B. Brust, Rücken..."></div>
+      <button id="caa-save" class="btn btn-primary" style="margin-top:var(--s2)">${iconPlus()} Erstellen & hinzufügen</button>`;
+  }
+
   if (m === "pick-exercise") {
     const cats = ["Alle", ...new Set(state.exercises.map(e=>e.category).filter(Boolean))];
     const cat  = d.cat||"Alle";
@@ -672,19 +683,31 @@ function renderModal() {
           <button class="btn btn-icon draft-rm-set" data-ex="${exIdx}" data-s="${sIdx}">${iconX()}</button>
         </div>`).join("");
       return `
-        <div style="margin-bottom:16px">
-          <div style="font-weight:700;font-size:14px;margin-bottom:8px">${exData?.name||"?"}</div>
-          <div class="set-labels"><div class="set-label">#</div><div class="set-label">KG</div><div class="set-label">WDHL</div><div class="set-label"></div></div>
-          ${sets}
-          <button class="btn btn-ghost btn-sm draft-add-set" data-ex="${exIdx}" style="margin-top:4px">${iconPlus()} Satz</button>
+        <div class="draft-ex-block" data-ex-idx="${exIdx}" style="margin-bottom:12px;background:var(--surface2);padding:0;">
+          <div style="display:flex;align-items:center;padding:10px 12px;gap:8px;">
+            <div class="draft-drag-handle" data-ex="${exIdx}" style="color:#444;cursor:grab;touch-action:none;padding:0 4px 0 0;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="2"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/><circle cx="15" cy="18" r="2"/></svg>
+            </div>
+            <div style="flex:1;font-weight:700;font-size:14px">${exData?.name||"?"}</div>
+            <button class="btn btn-icon draft-rm-ex" data-ex="${exIdx}" style="color:#e55">${iconTrash()}</button>
+          </div>
+          <div style="padding:0 12px 12px">
+            <div class="set-labels"><div class="set-label">#</div><div class="set-label">KG</div><div class="set-label">WDHL</div><div class="set-label"></div></div>
+            ${sets}
+            <button class="btn btn-ghost btn-sm draft-add-set" data-ex="${exIdx}" style="margin-top:4px">${iconPlus()} Satz</button>
+          </div>
         </div>`;
     }).join("");
     inner = `
-      <div class="modal-title">Training bearbeiten</div>
+      <div class="modal-title">Training anpassen</div>
       <div class="form-group"><div class="form-label">Datum</div><input type="date" id="draft-date" value="${draft.date.slice(0,10)}"></div>
       <div class="form-group"><div class="form-label">Gym</div><input id="draft-gym" value="${draft.gym||""}" placeholder="Gym Name"></div>
       ${exBlocks}
-      <div style="display:flex;gap:0;margin-top:var(--s4)">
+      <div style="display:flex;gap:0;margin-bottom:var(--s3)">
+        <button id="draft-add-existing" class="btn btn-ghost" style="flex:1">${iconPlus()} Bestehende</button>
+        <button id="draft-create-add" class="btn btn-primary" style="flex:1">${iconPlus()} Neue</button>
+      </div>
+      <div style="display:flex;gap:0;margin-top:var(--s3)">
         <button id="cancel-edit-workout" class="btn btn-ghost" style="flex:1">Abbrechen</button>
         <button id="save-edit-workout"   class="btn btn-primary" style="flex:1">${iconCheck()} Speichern</button>
       </div>`;
@@ -779,6 +802,9 @@ function bindApp() {
 
   const addExBtn = document.getElementById("add-exercise");
   if (addExBtn) addExBtn.onclick = () => { state.modal="pick-exercise"; state.modalData={cat:"Alle",q:""}; render(); };
+
+  const createAndAddBtn = document.getElementById("create-and-add");
+  if (createAndAddBtn) createAndAddBtn.onclick = () => { state.modal="create-and-add"; state.modalData={name:"",cat:""}; render(); };
 
   // ── History ──
   document.querySelectorAll(".open-workout").forEach(el =>
@@ -923,11 +949,47 @@ function bindApp() {
 
   document.querySelectorAll(".pick-ex").forEach(el =>
     el.addEventListener("click", () => {
-      state.activeWorkout?.exercises.push({ exerciseId:el.dataset.id, sets:[{id:uid(),reps:"",weight:""}] });
-      state.modal=null; state.modalData={}; render();
+      if (state._draftAddMode) {
+        // Adding to a saved workout draft
+        state.modalData.draft.exercises.push({ exerciseId:el.dataset.id, sets:[{id:uid(),reps:"",weight:""}] });
+        state._draftAddMode = false;
+        state.modal = "edit-workout";
+        // strip pick-exercise-only fields
+        const { cat, q, ...rest } = state.modalData;
+        state.modalData = rest;
+      } else {
+        state.activeWorkout?.exercises.push({ exerciseId:el.dataset.id, sets:[{id:uid(),reps:"",weight:""}] });
+        state.modal=null; state.modalData={};
+      }
+      render();
     }));
 
   // ── New/edit exercise modal ──
+  // ── Create-and-add exercise ──
+  const caaSaveBtn = document.getElementById("caa-save");
+  if (caaSaveBtn) caaSaveBtn.onclick = () => {
+    const name = document.getElementById("caa-name")?.value.trim();
+    const cat  = document.getElementById("caa-cat")?.value.trim();
+    if (!name) return;
+    const newEx = { id: uid(), name, category: cat || "" };
+    mut(() => state.exercises.push(newEx));
+    if (state._draftAddMode && state.modalData.draft) {
+      state.modalData.draft.exercises.push({ exerciseId: newEx.id, sets: [{ id: uid(), reps: "", weight: "" }] });
+      state._draftAddMode = false;
+      state.modal = "edit-workout";
+      const { name: _n, cat: _c, ...rest } = state.modalData;
+      state.modalData = rest;
+    } else {
+      state.activeWorkout?.exercises.push({ exerciseId: newEx.id, sets: [{ id: uid(), reps: "", weight: "" }] });
+      state.modal = null; state.modalData = {};
+    }
+    render();
+  };
+  const caaNmInp = document.getElementById("caa-name");
+  if (caaNmInp) caaNmInp.oninput = e => { state.modalData.name = e.target.value; };
+  const caaCatInp = document.getElementById("caa-cat");
+  if (caaCatInp) caaCatInp.oninput = e => { state.modalData.cat = e.target.value; };
+
   const cancelDelEx = document.getElementById("cancel-del-ex");
   if (cancelDelEx) cancelDelEx.onclick = () => { state.modal = null; state.modalData = {}; render(); };
 
@@ -1068,6 +1130,61 @@ function bindApp() {
     b.addEventListener("click", () => {
       state.modalData.draft.exercises[+b.dataset.ex].sets.splice(+b.dataset.s,1); render();
     }));
+
+  // Remove exercise from draft
+  document.querySelectorAll(".draft-rm-ex").forEach(b =>
+    b.addEventListener("click", () => {
+      state.modalData.draft.exercises.splice(+b.dataset.ex, 1); render();
+    }));
+
+  // Add existing exercise to draft
+  const draftAddExisting = document.getElementById("draft-add-existing");
+  if (draftAddExisting) draftAddExisting.onclick = () => {
+    state._draftAddMode = true;
+    state.modal = "pick-exercise"; state.modalData = { ...state.modalData, cat:"Alle", q:"" }; render();
+  };
+
+  // Create new exercise and add to draft
+  const draftCreateAdd = document.getElementById("draft-create-add");
+  if (draftCreateAdd) draftCreateAdd.onclick = () => {
+    state._draftAddMode = true;
+    state.modal = "create-and-add"; state.modalData = { ...state.modalData, name:"", cat:"" }; render();
+  };
+
+  // Drag & drop reorder in draft
+  (function() {
+    const blocks = Array.from(document.querySelectorAll('.draft-ex-block'));
+    if (!blocks.length) return;
+    let dragIdx = null, overIdx = null;
+    function reorderDraft(from, to) {
+      if (from === to || from === null || to === null) return;
+      const exs = state.modalData.draft.exercises;
+      const moved = exs.splice(from, 1)[0];
+      exs.splice(to, 0, moved);
+      render();
+    }
+    blocks.forEach((block, idx) => {
+      const handle = block.querySelector('.draft-drag-handle');
+      if (!handle) return;
+      handle.addEventListener('touchstart', e => { e.stopPropagation(); dragIdx = idx; block.classList.add('dragging'); }, { passive: true });
+      handle.addEventListener('touchmove', e => {
+        e.preventDefault();
+        const touch = e.touches[0];
+        const el = document.elementFromPoint(touch.clientX, touch.clientY);
+        const tb = el && el.closest('.draft-ex-block');
+        if (!tb) return;
+        blocks.forEach(b => b.classList.remove('drag-over'));
+        const ti = blocks.indexOf(tb);
+        if (ti !== dragIdx && ti !== -1) { tb.classList.add('drag-over'); overIdx = ti; }
+      }, { passive: false });
+      handle.addEventListener('touchend', e => {
+        e.stopPropagation();
+        blocks.forEach(b => { b.classList.remove('dragging'); b.classList.remove('drag-over'); });
+        reorderDraft(dragIdx, overIdx);
+        dragIdx = null; overIdx = null;
+      }, { passive: true });
+    });
+  })();
 
   document.querySelectorAll(".draft-add-set").forEach(b =>
     b.addEventListener("click", () => {
