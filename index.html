@@ -181,6 +181,86 @@ document.addEventListener("touchstart", e => { const b = e.target.closest("butto
 document.addEventListener("touchend",   e => { document.querySelectorAll(".pressed").forEach(el => el.classList.remove("pressed")); }, { passive: true });
 document.addEventListener("touchcancel",e => { document.querySelectorAll(".pressed").forEach(el => el.classList.remove("pressed")); }, { passive: true });
 
+
+// ── PAUSE TIMER ──────────────────────────────────────────────────────────────
+const timer = {
+  running: false,
+  seconds: 0,
+  target: 90,  // default rest: 90s
+  interval: null,
+  start() {
+    this.seconds = 0;
+    this.running = true;
+    clearInterval(this.interval);
+    this.interval = setInterval(() => {
+      this.seconds++;
+      updateTimerDisplay();
+    }, 1000);
+    renderTimerBar();
+  },
+  stop() {
+    clearInterval(this.interval);
+    this.running = false;
+    renderTimerBar();
+  },
+  reset() {
+    this.seconds = 0;
+    if (this.running) { clearInterval(this.interval); this.interval = setInterval(() => { this.seconds++; updateTimerDisplay(); }, 1000); }
+    updateTimerDisplay();
+  },
+  setTarget(s) { this.target = s; renderTimerBar(); }
+};
+
+function fmtTimer(s) {
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  return (m > 0 ? m + ':' + String(sec).padStart(2,'0') : sec + 's');
+}
+
+function updateTimerDisplay() {
+  const el = document.getElementById('timer-display');
+  if (!el) return;
+  el.textContent = fmtTimer(timer.seconds);
+  el.className = 'timer-display' + (timer.seconds >= timer.target ? ' warning' : '');
+  // Vibrate at target
+  if (timer.seconds === timer.target && navigator.vibrate) navigator.vibrate([200,100,200]);
+}
+
+function renderTimerBar() {
+  const existing = document.getElementById('timer-bar');
+  if (!state.activeWorkout || state.tab !== 'workout') {
+    if (existing) existing.remove();
+    return;
+  }
+  const presets = [60, 90, 120, 180];
+  const html = `
+    <div id="timer-bar" class="timer-bar">
+      <div id="timer-display" class="timer-display${timer.seconds >= timer.target ? ' warning' : ''}">${fmtTimer(timer.seconds)}</div>
+      <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
+        ${presets.map(p => `<button class="timer-btn timer-preset" data-s="${p}" style="${timer.target===p?'background:#cc0000;':''}">${p}s</button>`).join('')}
+        <button class="timer-btn" id="timer-toggle" style="background:${timer.running?'#333':'#cc0000'};min-width:52px">${timer.running?'Stop':'Start'}</button>
+        <button class="timer-btn" id="timer-reset">Reset</button>
+      </div>
+    </div>`;
+  if (existing) {
+    existing.outerHTML = html;
+  } else {
+    const app = document.querySelector('.tab-root');
+    if (app) app.insertAdjacentHTML('afterbegin', html);
+  }
+  // Bind buttons
+  document.getElementById('timer-toggle')?.addEventListener('click', () => {
+    timer.running ? timer.stop() : timer.start();
+  });
+  document.getElementById('timer-reset')?.addEventListener('click', () => {
+    timer.reset();
+    updateTimerDisplay();
+  });
+  document.querySelectorAll('.timer-preset').forEach(b => {
+    b.addEventListener('click', () => { timer.setTarget(+b.dataset.s); renderTimerBar(); });
+  });
+}
+
 // ── RENDER ───────────────────────────────────────────────
 function render() {
   const root = document.getElementById("root");
@@ -199,6 +279,7 @@ function render() {
 
   root.innerHTML = renderApp();
   bindApp();
+  renderTimerBar();
 }
 
 // ── AUTH SCREEN ──────────────────────────────────────────
@@ -334,7 +415,7 @@ function renderWorkoutTab() {
         <input type="date" id="workout-date" value="${w.date.slice(0,10)}" style="width:auto;flex:0 0 auto;padding:5px 8px;font-size:12px;">
 
       </div>
-      <div class="page-content" style="padding-bottom:calc(var(--nav-h) + 56px)">
+      <div class="page-content" style="padding-bottom:calc(var(--nav-h) + 56px);padding-top:52px">
         ${exBlocks}
         <div style="display:flex;gap:0;">
           <button id="add-exercise" class="btn btn-ghost" style="flex:1">${iconPlus()} Bestehende</button>
@@ -478,28 +559,60 @@ function renderStatsTab() {
 }
 
 function buildChart(data) {
-  const W = 320, H = 180, PAD = { t:16, r:40, b:32, l:36 };
-  const maxKg   = Math.max(...data.map(d=>d.kg),   1);
-  const maxReps = Math.max(...data.map(d=>d.reps),  1);
+  const W = 320, H = 200, PAD = { t:20, r:44, b:48, l:44 };
+  const innerW = W - PAD.l - PAD.r;
+  const innerH = H - PAD.t - PAD.b;
   const n = data.length;
-  const xPos = i => PAD.l + (n===1 ? (W-PAD.l-PAD.r)/2 : i*(W-PAD.l-PAD.r)/(n-1));
-  const yKg   = v => PAD.t + (1 - v/maxKg)   * (H-PAD.t-PAD.b);
-  const yReps = v => PAD.t + (1 - v/maxReps) * (H-PAD.t-PAD.b);
 
-  const lineKg   = data.map((d,i)=>`${i===0?"M":"L"}${xPos(i).toFixed(1)},${yKg(d.kg).toFixed(1)}`).join(" ");
-  const lineReps = data.map((d,i)=>`${i===0?"M":"L"}${xPos(i).toFixed(1)},${yReps(d.reps).toFixed(1)}`).join(" ");
+  // Y axes: start slightly below min, end slightly above max
+  const kgVals   = data.map(d => d.kg);
+  const repVals  = data.map(d => d.reps);
 
-  const dotsKg   = data.map((d,i)=>`<circle cx="${xPos(i).toFixed(1)}" cy="${yKg(d.kg).toFixed(1)}"   r="3" fill="#4fc3f7"/>`).join("");
-  const dotsReps = data.map((d,i)=>`<circle cx="${xPos(i).toFixed(1)}" cy="${yReps(d.reps).toFixed(1)}" r="3" fill="#81c784"/>`).join("");
+  const minKg   = Math.min(...kgVals);
+  const maxKg   = Math.max(...kgVals);
+  const minReps = Math.min(...repVals);
+  const maxReps = Math.max(...repVals);
 
-  const labels = data.map((d,i)=>
-    `<text x="${xPos(i).toFixed(1)}" y="${H-4}" text-anchor="middle" font-size="9" fill="#555">${d.date}</text>`).join("");
+  // Add 10% padding above/below so dots aren't clipped
+  const kgPad   = Math.max((maxKg - minKg) * 0.15, 1);
+  const repsPad = Math.max((maxReps - minReps) * 0.15, 1);
 
-  // Y axis labels
-  const yLabelsKg = [0, Math.round(maxKg/2), maxKg].map(v =>
-    `<text x="${PAD.l-4}" y="${yKg(v).toFixed(1)}" text-anchor="end" dominant-baseline="middle" font-size="9" fill="#4fc3f7">${v}</text>`).join("");
-  const yLabelsReps = [0, Math.round(maxReps/2), maxReps].map(v =>
-    `<text x="${W-PAD.r+4}" y="${yReps(v).toFixed(1)}" dominant-baseline="middle" font-size="9" fill="#81c784">${v}</text>`).join("");
+  const kgLo   = minKg - kgPad;
+  const kgHi   = maxKg + kgPad;
+  const repsLo = minReps - repsPad;
+  const repsHi = maxReps + repsPad;
+
+  const xPos = i => PAD.l + (n === 1 ? innerW / 2 : i * innerW / (n - 1));
+  const yKg   = v => PAD.t + (1 - (v - kgLo)   / (kgHi - kgLo))   * innerH;
+  const yReps = v => PAD.t + (1 - (v - repsLo) / (repsHi - repsLo)) * innerH;
+
+  const lineKg   = data.map((d,i) => `${i===0?'M':'L'}${xPos(i).toFixed(1)},${yKg(d.kg).toFixed(1)}`).join(' ');
+  const lineReps = data.map((d,i) => `${i===0?'M':'L'}${xPos(i).toFixed(1)},${yReps(d.reps).toFixed(1)}`).join(' ');
+  const dotsKg   = data.map((d,i) => `<circle cx="${xPos(i).toFixed(1)}" cy="${yKg(d.kg).toFixed(1)}" r="3" fill="#4fc3f7"/>`).join('');
+  const dotsReps = data.map((d,i) => `<circle cx="${xPos(i).toFixed(1)}" cy="${yReps(d.reps).toFixed(1)}" r="3" fill="#81c784"/>`).join('');
+
+  // Y axis labels: 3 ticks each side
+  const kgTicks   = [minKg, Math.round((minKg+maxKg)/2), maxKg];
+  const repsTicks = [minReps, Math.round((minReps+maxReps)/2), maxReps];
+
+  const yLabelsKg = kgTicks.map(v =>
+    `<text x="${PAD.l-6}" y="${yKg(v).toFixed(1)}" text-anchor="end" dominant-baseline="middle" font-size="9" fill="#4fc3f7">${v}</text>`).join('');
+  const yLabelsReps = repsTicks.map(v =>
+    `<text x="${W-PAD.r+6}" y="${yReps(v).toFixed(1)}" dominant-baseline="middle" font-size="9" fill="#81c784">${v}</text>`).join('');
+
+  // X axis: show max 6 evenly spaced date labels to avoid overlap
+  const maxLabels = Math.min(n, 6);
+  const step = n <= maxLabels ? 1 : Math.floor((n-1) / (maxLabels-1));
+  const labelIndices = new Set();
+  for (let i = 0; i < maxLabels; i++) labelIndices.add(Math.min(Math.round(i * (n-1) / (maxLabels-1)), n-1));
+
+  const xLabels = data.map((d,i) => labelIndices.has(i)
+    ? `<text x="${xPos(i).toFixed(1)}" y="${H-2}" text-anchor="middle" font-size="8" fill="#555" transform="rotate(-35,${xPos(i).toFixed(1)},${H-2})">${d.date}</text>`
+    : '').join('');
+
+  // Grid lines
+  const gridLines = kgTicks.map(v =>
+    `<line x1="${PAD.l}" y1="${yKg(v).toFixed(1)}" x2="${W-PAD.r}" y2="${yKg(v).toFixed(1)}" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>`).join('');
 
   return `
     <div style="display:flex;justify-content:space-between;margin-bottom:8px">
@@ -507,9 +620,10 @@ function buildChart(data) {
       <span style="font-size:11px;font-weight:600;color:#81c784;letter-spacing:0.06em">WDHL</span>
     </div>
     <svg viewBox="0 0 ${W} ${H}" width="100%" style="overflow:visible">
-      <line x1="${PAD.l}" y1="${PAD.t}" x2="${PAD.l}" y2="${H-PAD.b}" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>
-      <line x1="${PAD.l}" y1="${H-PAD.b}" x2="${W-PAD.r}" y2="${H-PAD.b}" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>
-      ${yLabelsKg}${yLabelsReps}${labels}
+      ${gridLines}
+      <line x1="${PAD.l}" y1="${PAD.t}" x2="${PAD.l}" y2="${H-PAD.b}" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>
+      <line x1="${W-PAD.r}" y1="${PAD.t}" x2="${W-PAD.r}" y2="${H-PAD.b}" stroke="rgba(255,255,255,0.1)" stroke-width="1"/>
+      ${yLabelsKg}${yLabelsReps}${xLabels}
       <path d="${lineKg}"   fill="none" stroke="#4fc3f7" stroke-width="2"/>
       <path d="${lineReps}" fill="none" stroke="#81c784" stroke-width="2"/>
       ${dotsKg}${dotsReps}
@@ -775,11 +889,18 @@ function bindApp() {
   const wdInput = document.getElementById("workout-date");
   if (wdInput) wdInput.onchange = e => { state.activeWorkout.date = new Date(e.target.value).toISOString(); render(); };
 
-  document.querySelectorAll(".set-input").forEach(inp =>
+  document.querySelectorAll(".set-input").forEach(inp => {
     inp.addEventListener("input", e => {
       const {ex,s,field} = e.target.dataset;
       state.activeWorkout.exercises[+ex].sets[+s][field] = e.target.value;
-    }));
+    });
+    // Auto-start rest timer when reps field loses focus
+    if (inp.dataset.field === "reps") {
+      inp.addEventListener("blur", () => {
+        if (inp.value) timer.start();
+      });
+    }
+  });
 
   document.querySelectorAll(".remove-set").forEach(b =>
     b.addEventListener("click", () => {
@@ -1288,8 +1409,8 @@ select option{background:#111}
 .list-item-title{font-weight:600;font-size:15px;line-height:1.3}
 .list-item-sub{font-size:12px;color:var(--muted);margin-top:var(--s1)}
 
-.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.8);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);z-index:200;display:flex;align-items:flex-start;justify-content:center;padding-top:52px;animation:fadeIn .15s}
-.modal{background:var(--surface);border-radius:0 0 var(--radius) var(--radius);width:100%;max-width:480px;max-height:calc(100dvh - 52px);overflow-y:auto;padding:var(--s6) var(--gutter) var(--s8);animation:slideDown .22s cubic-bezier(.25,.46,.45,.94)}
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.8);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);z-index:200;display:flex;align-items:flex-start;justify-content:center;padding-top:52px;animation:fadeIn .15s;overflow:hidden;}
+.modal{background:var(--surface);border-radius:0 0 var(--radius) var(--radius);width:100%;max-width:480px;max-height:calc(100dvh - 52px);overflow-y:auto;overflow-x:hidden;padding:var(--s6) var(--gutter) var(--s8);animation:slideDown .22s cubic-bezier(.25,.46,.45,.94)}
 .modal-title{font-size:20px;font-weight:800;letter-spacing:-.03em;margin-bottom:var(--s5)}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 @keyframes slideUp{from{transform:translateY(40px);opacity:0}to{transform:translateY(0);opacity:1}}
@@ -1305,7 +1426,7 @@ select option{background:#111}
 .set-label{font-size:10px;color:var(--muted);text-align:center;letter-spacing:.08em;text-transform:uppercase}
 .set-row{display:grid;grid-template-columns:28px 1fr 1fr 36px;gap:var(--s2);align-items:center;margin-bottom:var(--s2)}
 .set-num{font-size:12px;color:var(--muted);text-align:center}
-.set-input{background:var(--surface2);border:none;border-radius:var(--radius);padding:var(--s3);font-size:15px;color:var(--text);text-align:center;width:100%;outline:none;font-family:var(--sans)}
+.set-input{background:var(--surface2);border:none;border-radius:var(--radius);padding:var(--s3);font-size:15px;color:var(--text);text-align:center;width:100%;outline:none;font-family:var(--sans);min-width:0;}
 .set-input:focus{background:var(--surface3)}
 
 .workout-item{background:var(--surface);padding:var(--s4) var(--gutter);margin-bottom:0;width:100%;cursor:pointer}
@@ -1327,6 +1448,43 @@ select option{background:#111}
 .empty-sub{font-size:13px;color:var(--muted);line-height:1.5}
 .flex-row{display:flex;gap:var(--s2);align-items:center}
 .text-muted{color:var(--muted);font-size:12px}
+.timer-bar{
+  position:fixed;
+  top:56px;
+  left:50%;
+  transform:translateX(-50%);
+  width:100%;
+  max-width:480px;
+  z-index:98;
+  background:#111;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:8px 20px;
+  gap:12px;
+  border-bottom:1px solid #222;
+}
+.timer-display{
+  font-size:28px;
+  font-weight:800;
+  letter-spacing:-0.04em;
+  color:#fff;
+  font-variant-numeric:tabular-nums;
+  min-width:80px;
+}
+.timer-display.warning{ color:#ff5555; }
+.timer-btn{
+  padding:6px 14px;
+  font-size:12px;
+  font-weight:600;
+  border:none;
+  background:var(--surface2);
+  color:#fff;
+  border-radius:0;
+  cursor:pointer;
+  letter-spacing:.04em;
+}
+
 .exercise-block{transition:opacity .15s;}
 .exercise-block.dragging{}
 .exercise-block.drag-over{border-top:2px solid #cc0000;}
